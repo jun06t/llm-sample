@@ -1,9 +1,8 @@
 import streamlit as st
 from langchain_openai import ChatOpenAI
-from langchain.memory import ConversationBufferMemory
-from langchain.prompts import MessagesPlaceholder, ChatPromptTemplate
-from langchain.chains import ConversationChain
-from langchain.globals import set_debug, set_verbose
+from langchain_core.prompts import MessagesPlaceholder, ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.globals import set_debug, set_verbose
 
 set_verbose(True) # フォーマットされたプロンプトなどが表示される
 set_debug(True)   # LangChainの挙動が最も詳細に出力される
@@ -16,9 +15,9 @@ system_prompt = """
 
 def create_chain():
     chat = ChatOpenAI(
-        model_name="gpt-3.5-turbo",
+        model="gpt-3.5-turbo",
     )
-    # OpenAI Functions AgentのプロンプトにMemoryの会話履歴を追加するための設定
+    # プロンプトに会話履歴(history)を差し込むための設定
     prompt = ChatPromptTemplate.from_messages(
         [
             ("system", system_prompt),
@@ -27,15 +26,8 @@ def create_chain():
         ]
     )
 
-    # OpenAI Functions Agentが使える設定でMemoryを初期化
-    memory = ConversationBufferMemory(return_messages=True)
-    chain = ConversationChain(
-      llm=chat,
-      prompt=prompt,
-      memory=memory,
-    )
-
-    return chain
+    # 会話履歴はst.session_state.messagesで保持し、呼び出し時にhistoryとして渡す
+    return prompt | chat | StrOutputParser()
 
 # 一度だけ初期化。セッションで保持しないと毎回初期化されてしまう
 if "chain" not in st.session_state:
@@ -53,11 +45,12 @@ for message in st.session_state.messages:
 if prompt := st.chat_input("Message to chatbot"):
     with st.chat_message("user"):
         st.markdown(prompt)
+    history = [(m["role"], m["content"]) for m in st.session_state.messages]
     st.session_state.messages.append({"role": "user", "content": prompt})
-    
+
     # チャットの実行
-    response = st.session_state.chain.invoke({"input": prompt})
+    response = st.session_state.chain.invoke({"history": history, "input": prompt})
     with st.chat_message("system"):
-        st.markdown(response["response"])
-    st.session_state.messages.append({"role": "assistant", "content": response["response"]})
+        st.markdown(response)
+    st.session_state.messages.append({"role": "assistant", "content": response})
 
