@@ -1,11 +1,10 @@
 import streamlit as st
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
 from langchain_openai import ChatOpenAI
-from langchain.memory import ConversationBufferMemory
-from langchain.prompts import MessagesPlaceholder, ChatPromptTemplate
-from langchain.agents import create_openai_functions_agent, AgentExecutor
-from langchain.tools import Tool
-from langchain_community.tools import DuckDuckGoSearchRun
-from langchain.globals import set_debug, set_verbose
+from langchain.agents import create_agent
+from langchain_core.tools import tool
+from langchain_core.globals import set_debug, set_verbose
 
 set_verbose(True) # フォーマットされたプロンプトなどが表示される
 set_debug(True)   # LangChainの挙動が最も詳細に出力される
@@ -16,40 +15,29 @@ system_prompt = """
 あなたはAIエージェントです。
 """
 
-def create_agent():
+@tool("duckduckgo-search")
+def duckduckgo_search(query: str) -> str:
+    """最新の情報を取得したい時に使うWeb検索ツールです。"""
+    try:
+        results = DDGS().text(query, max_results=5)
+    except DDGSException as e:
+        return f"検索結果を取得できませんでした: {e}"
+    return "\n\n".join(f"{r['title']}\n{r['href']}\n{r['body']}" for r in results)
+
+
+def build_agent():
     chat = ChatOpenAI(
-        model_name="gpt-3.5-turbo",
+        model="gpt-3.5-turbo",
     )
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            ("system", system_prompt),
-            MessagesPlaceholder(variable_name="history"),
-            ("user", "{input}"),
-            MessagesPlaceholder(variable_name="agent_scratchpad"),
-        ]
-    )
-    search = DuckDuckGoSearchRun()
-    tools = [
-        Tool(
-            name="duckduckgo-search",
-            func=search.run,
-            description="最新の情報を取得したい時に使うWeb検索ツールです。",
-        )
-    ]
-
-    agent = create_openai_functions_agent(chat, tools, prompt)
-    memory = ConversationBufferMemory(return_messages=True)
-
-    return AgentExecutor(
-        agent=agent, 
-        tools=tools, 
-        memory=memory,
-        verbose=True,
+    return create_agent(
+        model=chat,
+        tools=[duckduckgo_search],
+        system_prompt=system_prompt,
     )
 
 # 一度だけ初期化。セッションで保持しないと毎回初期化されてしまう
 if "agent" not in st.session_state:
-    st.session_state.agent = create_agent()
+    st.session_state.agent = build_agent()
 
 # 会話履歴の初期化
 if "messages" not in st.session_state:
@@ -64,10 +52,10 @@ if prompt := st.chat_input("Message to chatbot"):
     with st.chat_message("user"):
         st.markdown(prompt)
     st.session_state.messages.append({"role": "user", "content": prompt})
-    
-    # チャットの実行
-    response = st.session_state.agent.invoke({"input": prompt})
-    output = response["output"] # agentではresponseでなくoutput
+
+    # チャットの実行。会話履歴をすべてmessagesとして渡す
+    response = st.session_state.agent.invoke({"messages": st.session_state.messages})
+    output = response["messages"][-1].content  # 最後のメッセージがエージェントの最終回答
     with st.chat_message("system"):
         st.markdown(output)
     st.session_state.messages.append({"role": "assistant", "content": output})
